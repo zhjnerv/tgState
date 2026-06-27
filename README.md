@@ -1,181 +1,137 @@
-tgState
-==
+# tgState
 
-[English](https://github.com/csznet/tgState/blob/main/README_en.md) 
+一款以 Telegram 作为存储后端的文件外链系统，可作为图床或网盘使用，支持 Web 上传和 Telegram 直接上传。
 
-一款以Telegram作为储存的文件外链系统
+## Fork 说明
 
-不限制文件大小和格式
+本仓库 fork 自上游项目 `csznet/tgState`。当前分支用于维护本 fork 的自定义版本；部署时应从本仓库源码构建，避免使用上游 Release、上游 Docker 镜像或上游一键脚本，否则会安装到上游版本。
 
-可以作为telegram图床，也可以作为telegram网盘使用。
+## 功能概览
 
-支持web上传文件和telegram直接上传
+- 不限制文件大小和格式。
+- 支持频道、群组或个人作为 Telegram 存储目标。
+- 支持访问密码。
+- 支持网盘模式和仅 Telegram 上传模式。
+- 可搭配反向代理或 Cloudflare 使用，配置参考本仓库的 `CloudFlare.md`。
 
-搭配CLoudFlare使用：https://github.com/csznet/tgState/blob/main/CloudFlare.md
+## 参数说明
 
-如有疑惑，可以咨询TG @tgstate123  
+必填参数：
 
-# 演示
+- `target`
+- `token`
 
-https://tgstate.vercel.app
+可选参数：
 
-搭建在vercel，资源限制，大于5MB的文件不支持
+- `pass`
+- `mode`
+- `url`
+- `port`
 
-演示图片：
+### target
 
-![tgState](https://tgstate.vercel.app/d/BQACAgUAAx0EcyK3ugACByxlOR-Nfl4esavoO4zdaYIP_k1KYQACDAsAAkf4yFVpf_awaEkS8jAE)  
+目标可为频道、群组或个人。
 
-# 参数说明
+频道或群组需要将 Bot 加入并按需授予权限。公开频道或公开群组可填写自定义链接，例如 `@xxxx`。个人目标填写 Telegram ID，可通过 `@getmyid_bot` 获取。
 
-必填参数
+### token
 
- - target
- - token
+Telegram Bot Token。
 
-可选参数
+### pass
 
- - pass
- - mode
- - url
- - port
+访问密码。不需要密码时填写 `none`。
 
-## target
+### mode
 
-目标可为频道、群组、个人
+- `p`：网盘模式，不限制上传后缀。
+- `m`：在 `p` 模式基础上关闭网页上传，仅通过 Telegram 私聊上传。如果 `target` 是个人，则只支持指定用户私聊上传。
 
-当目标为频道时，需要将Bot拉入频道作为管理员，公开频道并自定义频道Link，target值填写Link，如@xxxx
+### url
 
-当目标为群组时，需要将Bot拉入群组，公开群组并自定义群组Link，target值填写Link，如@xxxx
+对外访问域名，用于 Bot 返回完整文件链接和 API 返回完整 URL。
 
-当目标为个人时，则为telegram id(@getmyid_bot获取)
+### port
 
-## token
+Web 服务监听端口，默认 `8088`。
 
-填写你的bot token
+## 本地运行
 
-## pass
-
-填写访问密码，如不需要，直接填写```none```即可
-
-## mode
-
- - ```p``` 代表网盘模式运行，不限制上传后缀
- - ```m``` 在p模式的基础上关闭网页上传，可私聊进行上传（如果target是个人，则只支持指定用户进行私聊上传
-
-## url
-
-bot获取FileID的前置域名地址自动补充及api返回完整url的补充
-
-## port
-
-自定义运行端口
-
-# 管理
-
-## 获取FIleID
-
-对bot聊天中的文件引用并回复```get```可以获取FileID，搭建地址+获取的path即可访问资源
-
-如果配置了url参数，会直接返回完整的地址
-
-![image](https://github.com/csznet/tgState/assets/127601663/5b1fd6c0-652c-41de-bb63-e2f20b257022)
-
-# 部署
-
-## 二进制
-
-Linux amd64下载
-
-```
-wget https://github.com/csznet/tgState/releases/latest/download/tgState.zip && unzip tgState.zip && rm tgState.zip
+```bash
+go run . -token xxxx -target @xxxx -pass none -mode p -port 8088
 ```
 
-Linux arm64下载
+## 构建
 
-```
-wget https://github.com/csznet/tgState/releases/latest/download/tgState_arm64.zip && unzip tgState_arm64.zip && rm tgState_arm64.zip
-```
-
-Linux 一键脚本
-
-```
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/csznet/tgState/main/get.sh)"
+```bash
+go test ./...
+go build -o tgState .
 ```
 
+## VPS 部署
 
-**使用方法**
+推荐在 VPS 上直接从本 fork 构建：
 
-```
- ./tgState 参数
+```bash
+git clone https://github.com/zhjnerv/tgState.git /opt/tgstate
+cd /opt/tgstate
+go mod download
+go build -o tgState .
+./tgState -token xxxx -target @xxxx -pass none -mode p -port 8088
 ```
 
-**例子**
-```
- ./tgState -token xxxx -target @xxxx
+后台运行示例：
+
+```bash
+nohup ./tgState -token xxxx -target @xxxx -pass none -mode p -port 8088 &
 ```
 
-**后台运行**
-
-```
-nohup ./tgState 参数 &
-```
+如需 systemd 托管，建议将 `token`、`target`、`pass`、`mode`、`url` 写入 root-only 权限的环境文件，并在服务中引用。
 
 ## Docker
 
-pull镜像
-```
-docker pull csznet/tgstate:latest
-```
+当前 `Dockerfile` 需要先构建本地二进制，再构建镜像：
 
-启动
-```
-docker run -d -p 8088:8088 --name tgstate 参数 --net=host csznet/tgstate:latest
-```
-其中docker的参数需要设置为环境变量
-
-开机自启需要加上
-```
---restart always
+```bash
+go build -o tgState .
+docker build -t zhjnerv/tgstate:local .
+docker run -d --name tgstate --restart always -p 8088:8088 \
+  -e token=xxxx \
+  -e target=@xxxx \
+  -e pass=none \
+  -e mode=p \
+  zhjnerv/tgstate:local
 ```
 
+## 管理
 
-**例子**
+对 Bot 聊天中的文件引用并回复 `get`，可以获取 FileID。拼接部署地址和返回 path 后即可访问资源。
+
+如果配置了 `url` 参数，Bot 会直接返回完整地址。
+
+## API
+
+上传接口：
+
+```text
+POST /api
 ```
-docker run -d -p 8088:8088 --name tgstate -e token=token -e target=@target -e mode=p --net=host csznet/tgstate:latest
-```
 
-## Vercel
+表单字段名为 `image`，内容为二进制文件。
 
-不支持大于5mb文件，不支持tg获取文件路径
+设置访问密码时，将密码加入 URL 参数：
 
- [点我传送至Vercel配置页面](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fcsznet%2FtgState&env=token&env=target&env=pass&env=mode&env=url&project-name=tgState&repository-name=tgState)  
-
-# API说明
-
-POST方法到路径```/api```
-
-表单传输，字段名为image，内容为二进制数据  
-
-当设置访问密码时，直接将密码加入url参数pass中，如密码为123：
-
-```
+```text
 /api?pass=123
 ```
 
-返回示例:  
+返回示例：
 
 ```json
-{"code": 1, "message": "/d/xxx","url":"xxx"}
+{"code":1,"message":"/d/xxx","url":"https://example.com/d/xxx"}
 ```
 
-json格式的`url`默认返回tgState的`url`参数+访问路径，如果只得到了路径则需要自行设置`url`参数
+PicGo `picgo-plugin-web-uploader` 配置：
 
-picgo-plugin-web-uploader填写说明：  
-
-POST参数名：`image`  
-
-JSON路径：`url`
-
-![image](https://github.com/csznet/tgState/assets/127601663/d70e6a42-1f21-4cbb-8ba5-1e9f7d9660a4)
-
-
+- POST 参数名：`image`
+- JSON 路径：`url`
