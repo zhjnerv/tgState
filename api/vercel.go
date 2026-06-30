@@ -26,6 +26,10 @@ func Vercel(w http.ResponseWriter, r *http.Request) {
 	case "/api":
 		// 调用 control 包中的 UploadImageAPI 处理函数
 		control.Middleware(control.UploadImageAPI)(w, r)
+	case "/api/upload/chunk":
+		control.Middleware(control.UploadChunkAPI)(w, r)
+	case "/api/upload/complete":
+		control.Middleware(control.UploadCompleteAPI)(w, r)
 	case "/pwd":
 		control.Pwd(w, r)
 	default:

@@ -32,6 +32,8 @@ func web() {
 			http.HandleFunc("/pwd", control.Pwd)
 		}
 		http.HandleFunc("/api", control.Middleware(control.UploadImageAPI))
+		http.HandleFunc("/api/upload/chunk", control.Middleware(control.UploadChunkAPI))
+		http.HandleFunc("/api/upload/complete", control.Middleware(control.UploadCompleteAPI))
 		http.HandleFunc("/", control.Middleware(control.Index))
 	}
 

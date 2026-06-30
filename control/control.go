@@ -2,6 +2,7 @@ package control
 
 import (
 	"encoding/json"
+	"errors"
 	"html/template"
 	"io"
 	"log"
@@ -15,6 +16,12 @@ import (
 	"csz.net/tgstate/conf"
 	"csz.net/tgstate/utils"
 )
+
+type documentUploader func(fileName string, fileData io.Reader) (string, error)
+
+var uploadDocument documentUploader = func(fileName string, fileData io.Reader) (string, error) {
+	return utils.UpDocument(utils.TgFileData(fileName, fileData))
+}
 
 // UploadImageAPI 上传图片api
 func UploadImageAPI(w http.ResponseWriter, r *http.Request) {
@@ -48,27 +55,97 @@ func UploadImageAPI(w http.ResponseWriter, r *http.Request) {
 			// http.Error(w, "Invalid file type. Only .jpg, .jpeg, and .png are allowed.", http.StatusBadRequest)
 			return
 		}
-		res := conf.UploadResponse{
-			Code:    0,
-			Message: "error",
+		fileID, err := uploadDocument(header.Filename, file)
+		if err != nil || fileID == "" {
+			log.Println("上传文件失败:", err)
+			errJsonMsg("Upload failed", w)
+			return
 		}
-		img := conf.FileRoute + utils.UpDocument(utils.TgFileData(header.Filename, file))
-		if img != conf.FileRoute {
-			res = conf.UploadResponse{
-				Code:    1,
-				Message: img,
-				ImgUrl:  strings.TrimSuffix(conf.BaseUrl, "/") + img,
-			}
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		json.NewEncoder(w).Encode(res)
+		writeSuccessResponse(fileID, w)
 		return
 	}
 
 	// 如果不是POST请求，返回错误响应
 	http.Error(w, "Invalid request method", http.StatusMethodNotAllowed)
 }
+
+// UploadChunkAPI 将客户端分片作为普通 Telegram document 上传，并返回该分片的 FileID。
+func UploadChunkAPI(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	if r.Method != http.MethodPost {
+		http.Error(w, "Invalid request method", http.StatusMethodNotAllowed)
+		return
+	}
+	log.Println("API分片上传开始，ContentLength:", r.ContentLength)
+	file, header, err := r.FormFile("image")
+	if err != nil {
+		log.Println("API分片上传缺少文件:", err)
+		errJsonMsg("Unable to get file", w)
+		return
+	}
+	defer file.Close()
+	fileName := "chunk"
+	if header != nil && header.Filename != "" {
+		fileName = header.Filename
+	}
+	fileID, err := uploadDocument(fileName, file)
+	if err != nil || fileID == "" {
+		log.Println("API分片上传失败:", err)
+		errJsonMsg("Upload failed", w)
+		return
+	}
+	log.Println("API分片上传成功:", fileID)
+	writeSuccessResponse(fileID, w)
+}
+
+type completeUploadRequest struct {
+	Filename string   `json:"filename"`
+	Size     int64    `json:"size"`
+	Chunks   []string `json:"chunks"`
+}
+
+// UploadCompleteAPI 根据客户端提交的分片 FileID 生成 tgstate-blob 索引文件。
+func UploadCompleteAPI(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	if r.Method != http.MethodPost {
+		http.Error(w, "Invalid request method", http.StatusMethodNotAllowed)
+		return
+	}
+	var req completeUploadRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		log.Println("API分片合并请求解析失败:", err)
+		errJsonMsg("Invalid request body", w)
+		return
+	}
+	manifest, err := buildBlobManifest(req.Filename, req.Size, req.Chunks)
+	if err != nil {
+		log.Println("API分片合并参数非法:", err)
+		errJsonMsg(err.Error(), w)
+		return
+	}
+	log.Println("API分片合并开始，filename:", req.Filename, "size:", req.Size, "chunks:", len(req.Chunks))
+	fileID, err := uploadDocument(manifestFileName(req.Filename), strings.NewReader(manifest))
+	if err != nil || fileID == "" {
+		log.Println("API分片索引上传失败:", err)
+		errJsonMsg("Upload manifest failed", w)
+		return
+	}
+	log.Println("API分片合并成功:", fileID)
+	writeSuccessResponse(fileID, w)
+}
+
+func writeSuccessResponse(fileID string, w http.ResponseWriter) {
+	path := conf.FileRoute + fileID
+	res := conf.UploadResponse{
+		Code:    1,
+		Message: path,
+		ImgUrl:  strings.TrimSuffix(conf.BaseUrl, "/") + path,
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	json.NewEncoder(w).Encode(res)
+}
+
 func errJsonMsg(msg string, w http.ResponseWriter) {
 	// 这里示例直接返回JSON响应
 	response := conf.UploadResponse{
@@ -79,6 +156,46 @@ func errJsonMsg(msg string, w http.ResponseWriter) {
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(response)
 }
+
+func buildBlobManifest(filename string, size int64, chunks []string) (string, error) {
+	filename = strings.TrimSpace(filename)
+	if filename == "" {
+		return "", errors.New("filename is required")
+	}
+	if strings.ContainsAny(filename, "\r\n") {
+		return "", errors.New("filename is invalid")
+	}
+	if size <= 0 {
+		return "", errors.New("size is invalid")
+	}
+	if len(chunks) == 0 {
+		return "", errors.New("chunks is required")
+	}
+	lines := []string{"tgstate-blob", filename, "size" + strconv.FormatInt(size, 10)}
+	for _, chunk := range chunks {
+		fileID := cleanFileID(chunk)
+		if fileID == "" {
+			return "", errors.New("chunk fileID is invalid")
+		}
+		lines = append(lines, fileID)
+	}
+	return strings.Join(lines, "\n"), nil
+}
+
+func cleanFileID(fileID string) string {
+	fileID = strings.TrimSpace(fileID)
+	fileID = strings.TrimPrefix(fileID, conf.FileRoute)
+	return strings.TrimSpace(fileID)
+}
+
+func manifestFileName(filename string) string {
+	name := filepath.Base(strings.ReplaceAll(strings.TrimSpace(filename), "\\", "/"))
+	if name == "." || name == string(filepath.Separator) || name == "" {
+		return "fileAll.txt"
+	}
+	return name + ".tgstate.txt"
+}
+
 func D(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	id := strings.TrimPrefix(path, conf.FileRoute)
@@ -274,14 +391,37 @@ func Middleware(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		// 只有当密码设置并且不为"none"时，才进行检查
 		if conf.Pass != "" && conf.Pass != "none" {
-			if strings.HasPrefix(r.URL.Path, "/api") && r.URL.Query().Get("pass") == conf.Pass {
+			if isAPIPath(r.URL.Path) {
+				pass := r.URL.Query().Get("pass")
+				if pass != "" {
+					if pass == conf.Pass {
+						next(w, r)
+						return
+					}
+					errJsonMsg("Invalid password", w)
+					return
+				}
+				if !hasValidPasswordCookie(r) {
+					errJsonMsg("Invalid password", w)
+					return
+				}
+				next(w, r)
 				return
 			}
-			if cookie, err := r.Cookie("p"); err != nil || cookie.Value != conf.Pass {
+			if !hasValidPasswordCookie(r) {
 				http.Redirect(w, r, "/pwd", http.StatusSeeOther)
 				return
 			}
 		}
 		next(w, r)
 	}
+}
+
+func isAPIPath(path string) bool {
+	return path == "/api" || strings.HasPrefix(path, "/api/")
+}
+
+func hasValidPasswordCookie(r *http.Request) bool {
+	cookie, err := r.Cookie("p")
+	return err == nil && cookie.Value == conf.Pass
 }

@@ -1,7 +1,7 @@
 {{define "public/footer"}}
 <script>
     function uploadFile(file) {
-        var limit = 10 * 1024 * 1024;
+        var limit = 16 * 1024 * 1024;
         if (file.size <= limit) {
             uploadImg(file, 1).then((url) => {
                 // 处理上传成功的情况
@@ -11,8 +11,8 @@
                 console.error(error);
             });
         } else {
-            // 文件大于20MB，需要分割成多个块
-            var chunkSize = limit; // 20MB
+            // 文件大于16MiB，需要分割成多个块
+            var chunkSize = limit; // 16MiB
             var start = 0;
             var end = Math.min(chunkSize, file.size);
             function uploadNextChunk() {

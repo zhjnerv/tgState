@@ -2,10 +2,12 @@ package utils
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"strconv"
 	"strings"
+	"time"
 
 	"csz.net/tgstate/conf"
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
@@ -18,11 +20,12 @@ func TgFileData(fileName string, fileData io.Reader) tgbotapi.FileReader {
 	}
 }
 
-func UpDocument(fileData tgbotapi.FileReader) string {
+func UpDocument(fileData tgbotapi.FileReader) (string, error) {
 	bot, err := tgbotapi.NewBotAPI(conf.BotToken)
 	if err != nil {
+		err = sanitizeTelegramError(err)
 		log.Println(err)
-		return ""
+		return "", err
 	}
 	// Upload the file to Telegram
 	params := tgbotapi.Params{
@@ -36,10 +39,16 @@ func UpDocument(fileData tgbotapi.FileReader) string {
 	}
 	response, err := bot.UploadFiles("sendDocument", params, files)
 	if err != nil {
-		log.Panic(err)
+		err = sanitizeTelegramError(err)
+		log.Println("上传文件到 Telegram 失败:", err)
+		return "", err
 	}
 	var msg tgbotapi.Message
-	json.Unmarshal([]byte(response.Result), &msg)
+	if err := json.Unmarshal([]byte(response.Result), &msg); err != nil {
+		err = sanitizeTelegramError(err)
+		log.Println("解析 Telegram 上传响应失败:", err)
+		return "", err
+	}
 	var resp string
 	switch {
 	case msg.Document != nil:
@@ -51,7 +60,19 @@ func UpDocument(fileData tgbotapi.FileReader) string {
 	case msg.Sticker != nil:
 		resp = msg.Sticker.FileID
 	}
-	return resp
+	if resp == "" {
+		err := errors.New("telegram response does not contain file id")
+		log.Println(err)
+		return "", err
+	}
+	return resp, nil
+}
+
+func sanitizeTelegramError(err error) error {
+	if err == nil || conf.BotToken == "" {
+		return err
+	}
+	return errors.New(strings.ReplaceAll(err.Error(), conf.BotToken, "<redacted>"))
 }
 
 func GetDownloadUrl(fileID string) (string, bool) {
@@ -74,40 +95,55 @@ func GetDownloadUrl(fileID string) (string, bool) {
 func BotDo() {
 	bot, err := tgbotapi.NewBotAPI(conf.BotToken)
 	if err != nil {
-		log.Println(err)
+		log.Println(sanitizeTelegramError(err))
 		return
 	}
 	u := tgbotapi.NewUpdate(0)
 	u.Timeout = 60
-	updatesChan := bot.GetUpdatesChan(u)
-	for update := range updatesChan {
-		var msg *tgbotapi.Message
-		if update.Message != nil {
-			msg = update.Message
+	for {
+		updates, err := bot.GetUpdates(u)
+		if err != nil {
+			// GetUpdatesChan 会直接打印原始错误；这里显式轮询以避免日志泄露 Bot Token。
+			log.Println("获取 Telegram 更新失败:", sanitizeTelegramError(err))
+			time.Sleep(3 * time.Second)
+			continue
 		}
-		if update.ChannelPost != nil {
-			msg = update.ChannelPost
-		}
-		if msg != nil && msg.Text == "get" && msg.ReplyToMessage != nil {
-			var fileID string
-			switch {
-			case msg.ReplyToMessage.Document != nil && msg.ReplyToMessage.Document.FileID != "":
-				fileID = msg.ReplyToMessage.Document.FileID
-			case msg.ReplyToMessage.Video != nil && msg.ReplyToMessage.Video.FileID != "":
-				fileID = msg.ReplyToMessage.Video.FileID
-			case msg.ReplyToMessage.Sticker != nil && msg.ReplyToMessage.Sticker.FileID != "":
-				fileID = msg.ReplyToMessage.Sticker.FileID
+		for _, update := range updates {
+			if update.UpdateID >= u.Offset {
+				u.Offset = update.UpdateID + 1
 			}
-			if fileID != "" {
-				newMsg := tgbotapi.NewMessage(msg.Chat.ID, strings.TrimSuffix(conf.BaseUrl, "/")+"/d/"+fileID)
-				newMsg.ReplyToMessageID = msg.MessageID
-				if !strings.HasPrefix(conf.ChannelName, "@") {
-					if man, err := strconv.Atoi(conf.ChannelName); err == nil && int(msg.Chat.ID) == man {
-						bot.Send(newMsg)
-					}
-				} else {
+			handleUpdate(bot, update)
+		}
+	}
+}
+
+func handleUpdate(bot *tgbotapi.BotAPI, update tgbotapi.Update) {
+	var msg *tgbotapi.Message
+	if update.Message != nil {
+		msg = update.Message
+	}
+	if update.ChannelPost != nil {
+		msg = update.ChannelPost
+	}
+	if msg != nil && msg.Text == "get" && msg.ReplyToMessage != nil {
+		var fileID string
+		switch {
+		case msg.ReplyToMessage.Document != nil && msg.ReplyToMessage.Document.FileID != "":
+			fileID = msg.ReplyToMessage.Document.FileID
+		case msg.ReplyToMessage.Video != nil && msg.ReplyToMessage.Video.FileID != "":
+			fileID = msg.ReplyToMessage.Video.FileID
+		case msg.ReplyToMessage.Sticker != nil && msg.ReplyToMessage.Sticker.FileID != "":
+			fileID = msg.ReplyToMessage.Sticker.FileID
+		}
+		if fileID != "" {
+			newMsg := tgbotapi.NewMessage(msg.Chat.ID, strings.TrimSuffix(conf.BaseUrl, "/")+"/d/"+fileID)
+			newMsg.ReplyToMessageID = msg.MessageID
+			if !strings.HasPrefix(conf.ChannelName, "@") {
+				if man, err := strconv.Atoi(conf.ChannelName); err == nil && int(msg.Chat.ID) == man {
 					bot.Send(newMsg)
 				}
+			} else {
+				bot.Send(newMsg)
 			}
 		}
 	}

@@ -135,3 +135,112 @@ PicGo `picgo-plugin-web-uploader` 配置：
 
 - POST 参数名：`image`
 - JSON 路径：`url`
+
+### 客户端分片上传
+
+大文件 API 使用客户端分片，不支持把 2GB 文件单次 POST 到 `/api` 后由服务端拆分。客户端按 `16MiB` 切片，每片上传到 Telegram，最后提交分片 FileID 列表生成 `tgstate-blob` 索引文件。网页上传仍使用现有前端逻辑。
+
+上传单个分片：
+
+```text
+POST /api/upload/chunk
+```
+
+请求格式为 `multipart/form-data`，文件字段名为 `image`。设置访问密码时继续使用 URL 参数：
+
+```text
+/api/upload/chunk?pass=123
+```
+
+返回示例：
+
+```json
+{"code":1,"message":"/d/fileID1","url":"https://example.com/d/fileID1"}
+```
+
+提交完整文件索引：
+
+```text
+POST /api/upload/complete
+Content-Type: application/json
+```
+
+请求体：
+
+```json
+{
+  "filename": "big.zip",
+  "size": 2147483648,
+  "chunks": ["fileID1", "/d/fileID2"]
+}
+```
+
+`chunks` 可以传 Telegram FileID，也可以传 `/d/<FileID>`，服务端会统一清理为 FileID。成功后返回最终索引文件地址：
+
+```json
+{"code":1,"message":"/d/manifestFileID","url":"https://example.com/d/manifestFileID"}
+```
+
+密码错误时 API 返回 JSON，不再跳转到密码页面：
+
+```json
+{"code":0,"message":"Invalid password"}
+```
+
+### 本机 ShareX 大文件分片上传
+
+本机最终配置用于把大文件上传到当前 tgState 实例：
+
+- tgState 地址：`https://fujm2.qqdk2019.net`
+- 访问密码：无，不传 `pass`
+- ShareX 路径：`D:\本地程序\ShareX-portable\ShareX.exe`
+- 大文件热键：`Ctrl+Alt+G`
+- 小文件热键：继续使用 ShareX 原有的 `Ctrl+Alt+F8`
+
+ShareX 20.2.0 的热键 `Job` 不支持直接配置为 `RunAction`。如果强行写入 `RunAction`，ShareX 会在启动时把它降级为 `None`，只拦截热键但不执行脚本。因此当前做法是：ShareX 不注册 `Ctrl+Alt+G`，由仓库脚本 `scripts\tgstate-hotkey.ps1` 注册这个全局热键，并调用 `scripts\tgstate-sharex-upload.ps1`。
+
+最终使用方法：
+
+1. 在资源管理器中选中要上传的大文件。
+2. 按 `Ctrl+C`，把文件路径放入剪贴板。
+3. 按 `Ctrl+Alt+G`。
+4. 后台脚本会按 `16MiB` 分片上传到 `https://fujm2.qqdk2019.net`。
+5. 上传完成后，最终的 `/d/<FileID>` 链接会自动写入剪贴板。
+
+相关脚本：
+
+- `scripts\tgstate-upload.ps1`：实际分片上传脚本，调用 `/api/upload/chunk` 和 `/api/upload/complete`。
+- `scripts\tgstate-sharex-upload.ps1`：ShareX/热键包装脚本，从参数或剪贴板读取文件路径，后台启动上传。
+- `scripts\tgstate-hotkey.ps1`：全局热键守护脚本，注册 `Ctrl+Alt+G` 并调用包装脚本。
+
+日志位置：
+
+- 热键日志：`.local\sharex-upload\tgstate-hotkey.log`
+- 上传输出：`.local\sharex-upload\tgstate-upload-*.out.log`
+- 上传错误：`.local\sharex-upload\tgstate-upload-*.err.log`
+
+本机开机自启已创建快捷方式：
+
+```text
+C:\Users\ZhouH\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\tgState Ctrl+Alt+G Upload.lnk
+```
+
+如果热键失效，可手动重启热键守护脚本：
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ".\scripts\tgstate-hotkey.ps1"
+```
+
+检查当前是否有热键守护进程：
+
+```powershell
+Get-CimInstance Win32_Process |
+  Where-Object { $_.CommandLine -like '*tgstate-hotkey.ps1*' } |
+  Select-Object ProcessId, Name, CommandLine
+```
+
+不通过热键时，也可以直接上传指定文件：
+
+```powershell
+.\scripts\tgstate-upload.ps1 -FilePath "C:\path\file.zip" -BaseUrl "https://fujm2.qqdk2019.net"
+```
