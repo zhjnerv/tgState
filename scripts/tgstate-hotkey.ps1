@@ -26,6 +26,11 @@ if ([string]::IsNullOrWhiteSpace($WrapperPath)) {
 }
 
 $resolvedWrapper = (Resolve-Path -LiteralPath $WrapperPath).Path
+$powerShellExe = "powershell.exe"
+$pwsh = Get-Command "pwsh.exe" -ErrorAction SilentlyContinue
+if ($pwsh) {
+    $powerShellExe = $pwsh.Source
+}
 $createdNew = $false
 $mutex = [System.Threading.Mutex]::new($true, "Local\tgstate-sharex-hotkey", [ref]$createdNew)
 if (-not $createdNew) {
@@ -105,12 +110,17 @@ public static class TgStateHotkeyNative
 
         if ($msg.message -eq [TgStateHotkeyNative]::WM_HOTKEY -and $msg.wParam.ToUInt32() -eq $hotkeyID) {
             Write-HotkeyLog "Hotkey triggered."
+            $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
+            $wrapperStdout = Join-Path $logDir "tgstate-wrapper-$stamp.out.log"
+            $wrapperStderr = Join-Path $logDir "tgstate-wrapper-$stamp.err.log"
             $argsLine = '-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f $resolvedWrapper
-            $process = Start-Process -FilePath "powershell.exe" `
+            $process = Start-Process -FilePath $powerShellExe `
                 -ArgumentList $argsLine `
+                -RedirectStandardOutput $wrapperStdout `
+                -RedirectStandardError $wrapperStderr `
                 -WindowStyle Hidden `
                 -PassThru
-            Write-HotkeyLog "Started upload wrapper PID $($process.Id)."
+            Write-HotkeyLog "Started upload wrapper PID $($process.Id). Logs: $wrapperStdout $wrapperStderr"
         }
     }
 }

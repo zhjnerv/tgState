@@ -138,7 +138,7 @@ PicGo `picgo-plugin-web-uploader` 配置：
 
 ### 客户端分片上传
 
-大文件 API 使用客户端分片，不支持把 2GB 文件单次 POST 到 `/api` 后由服务端拆分。客户端按 `16MiB` 切片，每片上传到 Telegram，最后提交分片 FileID 列表生成 `tgstate-blob` 索引文件。网页上传仍使用现有前端逻辑。
+大文件 API 使用客户端分片，不支持把 2GB 文件单次 POST 到 `/api` 后由服务端拆分。网页上传和脚本上传均按 `16MiB` 切片，每片上传到 Telegram，最后提交分片 FileID 列表生成 `tgstate-blob` 索引文件。
 
 上传单个分片：
 
@@ -191,7 +191,7 @@ Content-Type: application/json
 
 本机最终配置用于把大文件上传到当前 tgState 实例：
 
-- tgState 地址：`https://fujm2.qqdk2019.net`
+- tgState 地址：`https://fujm.qqdk2019.net`
 - 访问密码：无，不传 `pass`
 - ShareX 路径：`D:\本地程序\ShareX-portable\ShareX.exe`
 - 大文件热键：`Ctrl+Alt+G`
@@ -204,14 +204,36 @@ ShareX 20.2.0 的热键 `Job` 不支持直接配置为 `RunAction`。如果强�
 1. 在资源管理器中选中要上传的大文件。
 2. 按 `Ctrl+C`，把文件路径放入剪贴板。
 3. 按 `Ctrl+Alt+G`。
-4. 后台脚本会按 `16MiB` 分片上传到 `https://fujm2.qqdk2019.net`。
-5. 上传完成后，最终的 `/d/<FileID>` 链接会自动写入剪贴板。
+4. 系统会弹出 `tgState 开始上传` 通知，后台脚本会按 `16MiB` 分片上传到 `https://fujm.qqdk2019.net`。
+5. 上传完成后，系统会弹出 `tgState 上传完成` 通知，最终的 `/d/<FileID>` 链接会自动写入剪贴板。
+
+#### 右键菜单上传（可选，与热键共存）
+
+除热键外，也可安装右键菜单，直接右键文件上传，省去 `Ctrl+C` 复制路径的步骤：
+
+1. 用 PowerShell 7（`pwsh.exe`）运行安装脚本（注册到 `HKCU\Software\Classes\*\shell`，无需管理员）：
+
+   ```powershell
+   pwsh .\scripts\tgstate-contextmenu.ps1
+   ```
+
+2. 在资源管理器中右键任意文件 → `tgState 上传`。
+3. 开始/完成/失败通知与热键方式完全一致，最终链接同样写入剪贴板。
+
+卸载右键菜单：
+
+```powershell
+pwsh .\scripts\tgstate-contextmenu.ps1 -Remove
+```
+
+右键菜单与 `Ctrl+Alt+G` 热键共存，互不冲突。右键命中时默认用 pwsh 7 调用包装脚本。
 
 相关脚本：
 
 - `scripts\tgstate-upload.ps1`：实际分片上传脚本，调用 `/api/upload/chunk` 和 `/api/upload/complete`。
-- `scripts\tgstate-sharex-upload.ps1`：ShareX/热键包装脚本，从参数或剪贴板读取文件路径，后台启动上传。
+- `scripts\tgstate-sharex-upload.ps1`：ShareX/热键包装脚本，从参数或剪贴板读取文件路径，后台启动上传，并在开始、完成或失败时发送系统通知。
 - `scripts\tgstate-hotkey.ps1`：全局热键守护脚本，注册 `Ctrl+Alt+G` 并调用包装脚本。
+- `scripts\tgstate-contextmenu.ps1`：右键菜单安装/卸载脚本，把选中文件路径通过 `%1` 传给包装脚本；注册到 `HKCU\Software\Classes\*\shell`（无需管理员），默认探测 pwsh 7 作为命中的解释器。
 
 日志位置：
 
@@ -242,5 +264,5 @@ Get-CimInstance Win32_Process |
 不通过热键时，也可以直接上传指定文件：
 
 ```powershell
-.\scripts\tgstate-upload.ps1 -FilePath "C:\path\file.zip" -BaseUrl "https://fujm2.qqdk2019.net"
+.\scripts\tgstate-upload.ps1 -FilePath "C:\path\file.zip" -BaseUrl "https://fujm.qqdk2019.net"
 ```
