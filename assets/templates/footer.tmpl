@@ -4,6 +4,22 @@
     var chunkSize = 16 * 1024 * 1024;
     var maxUploadAttempts = 3;
 
+    function byId(id) {
+        return document.getElementById(id);
+    }
+
+    function prepend(parent, child) {
+        if (parent.firstChild) {
+            parent.insertBefore(child, parent.firstChild);
+            return;
+        }
+        parent.appendChild(child);
+    }
+
+    function appendText(parent, text) {
+        parent.appendChild(document.createTextNode(text));
+    }
+
     function getBaseUrl() {
         var baseUrl = window.location.protocol + "//" + window.location.hostname;
         if ("80" !== window.location.port && 0 < window.location.port.length) {
@@ -17,41 +33,60 @@
     }
 
     function setUploadState(isUploading, text) {
-        $("#uploadButton").prop("disabled", isUploading);
-        $("#uploadButton").text(text || (isUploading ? "上传中" : "上传"));
+        var uploadButton = byId("uploadButton");
+        var loading = byId("loading");
+        uploadButton.disabled = isUploading;
+        uploadButton.textContent = text || (isUploading ? "上传中" : "上传");
         if (isUploading) {
-            $("#loading").show();
+            loading.style.display = "block";
         } else {
-            $("#loading").hide();
+            loading.style.display = "none";
         }
     }
 
     function resetUploadInput() {
-        $("#uploadFile").val("");
-        $("#uploadFileLabel")
-            .text("选择文件")
-            .css("background-color", "#007BFF");
+        var uploadFile = byId("uploadFile");
+        var uploadFileLabel = byId("uploadFileLabel");
+        uploadFile.value = "";
+        uploadFileLabel.textContent = "选择文件";
+        uploadFileLabel.style.backgroundColor = "#007BFF";
     }
 
     function prependError(message) {
-        $("#response").prepend($("<div>")
-            .addClass("response-item response-error")
-            .text("上传失败(" + message + ")"));
+        var item = document.createElement("div");
+        item.className = "response-item response-error";
+        item.textContent = "上传失败(" + message + ")";
+        prepend(byId("response"), item);
     }
 
     function prependSuccess(file, response) {
         var link = response.url || (getBaseUrl() + response.message);
         var isImage = file.type && file.type.startsWith("image/");
-        var item = $("<div>").addClass("response-item response-success");
-        item.append(document.createTextNode(isImage ? "上传成功，图片外链：" : "上传成功，文件外链："));
-        item.append($("<a>").attr("target", "_blank").attr("href", link).text(link));
+        var item = document.createElement("div");
+        var linkNode = document.createElement("a");
+        item.className = "response-item response-success";
+        appendText(item, isImage ? "上传成功，图片外链：" : "上传成功，文件外链：");
+        linkNode.target = "_blank";
+        linkNode.href = link;
+        linkNode.textContent = link;
+        item.appendChild(linkNode);
         if (isImage) {
-            item.append($("<div>").addClass("copy-links")
-                .append($("<span>").addClass("copy-code").attr("data-clipboard-text", '<img src="' + link + '" alt="Your Alt Text">').text("HTML"))
-                .append($("<span>").addClass("copy-code").attr("data-clipboard-text", "![Alt Text](" + link + ")").text("Markdown"))
-                .append($("<span>").addClass("copy-code").attr("data-clipboard-text", "[img]" + link + "[/img]").text("BBCode")));
+            var copyLinks = document.createElement("div");
+            copyLinks.className = "copy-links";
+            copyLinks.appendChild(createCopyCode("HTML", '<img src="' + link + '" alt="Your Alt Text">'));
+            copyLinks.appendChild(createCopyCode("Markdown", "![Alt Text](" + link + ")"));
+            copyLinks.appendChild(createCopyCode("BBCode", "[img]" + link + "[/img]"));
+            item.appendChild(copyLinks);
         }
-        $("#response").prepend(item);
+        prepend(byId("response"), item);
+    }
+
+    function createCopyCode(label, text) {
+        var node = document.createElement("span");
+        node.className = "copy-code";
+        node.setAttribute("data-clipboard-text", text);
+        node.textContent = label;
+        return node;
     }
 
     function parseUploadResponse(response) {
@@ -62,58 +97,52 @@
     }
 
     function postForm(path, formData) {
-        return new Promise(function (resolve, reject) {
-            $.ajax({
-                type: "POST",
-                url: getApiUrl(path),
-                data: formData,
-                contentType: false,
-                processData: false,
-                success: function (response) {
-                    try {
-                        response = parseUploadResponse(response);
-                    } catch (e) {
-                        reject("响应解析失败");
-                        return;
-                    }
-                    if (response.code === 1) {
-                        resolve(response);
-                        return;
-                    }
-                    reject(response.message || "服务器返回上传失败");
-                },
-                error: function (xhr, textStatus) {
-                    reject(textStatus || "网络请求失败");
-                }
-            });
-        });
+        return postRequest(path, formData);
     }
 
     function postJson(path, payload) {
+        return postRequest(path, JSON.stringify(payload), "application/json; charset=utf-8");
+    }
+
+    function postRequest(path, body, contentType) {
         return new Promise(function (resolve, reject) {
-            $.ajax({
-                type: "POST",
-                url: getApiUrl(path),
-                data: JSON.stringify(payload),
-                contentType: "application/json; charset=utf-8",
-                success: function (response) {
-                    try {
-                        response = parseUploadResponse(response);
-                    } catch (e) {
-                        reject("响应解析失败");
-                        return;
-                    }
-                    if (response.code === 1) {
-                        resolve(response);
-                        return;
-                    }
-                    reject(response.message || "服务器返回上传失败");
-                },
-                error: function (xhr, textStatus) {
-                    reject(textStatus || "网络请求失败");
+            var xhr = new XMLHttpRequest();
+            xhr.open("POST", getApiUrl(path), true);
+            if (contentType) {
+                xhr.setRequestHeader("Content-Type", contentType);
+            }
+            xhr.onload = function () {
+                var response;
+                if (xhr.status < 200 || xhr.status >= 300) {
+                    reject("HTTP " + xhr.status);
+                    return;
                 }
-            });
+                try {
+                    response = parseUploadResponse(xhr.responseText);
+                } catch (e) {
+                    reject("响应解析失败");
+                    return;
+                }
+                if (response.code === 1) {
+                    resolve(response);
+                    return;
+                }
+                reject(response.message || "服务器返回上传失败");
+            };
+            xhr.onerror = function () {
+                reject("网络请求失败");
+            };
+            xhr.ontimeout = function () {
+                reject("网络请求超时");
+            };
+            xhr.send(body);
         });
+    }
+
+    function buildFormData(file, name) {
+        var formData = new FormData();
+        formData.append("image", file, name);
+        return formData;
     }
 
     function withRetry(task, describe) {
@@ -140,10 +169,8 @@
     }
 
     function uploadSingleFile(file) {
-        var formData = new FormData();
-        formData.append("image", file, file.name);
         return withRetry(function () {
-            return postForm("/api", formData);
+            return postForm("/api", buildFormData(file, file.name));
         }, file.name).then(function (response) {
             prependSuccess(file, response);
             return response;
@@ -173,13 +200,11 @@
             var end = Math.min(start + chunkSize, file.size);
             var chunk = file.slice(start, end);
             var chunkIndex = index + 1;
-            var chunkName = "chunk-" + String(chunkIndex).padStart(5, "0") + ".bin";
-            var formData = new FormData();
-            formData.append("image", chunk, chunkName);
+            var chunkName = buildChunkName(chunkIndex);
             setUploadState(true, "上传中 " + chunkIndex + "/" + totalChunks);
 
             return withRetry(function () {
-                return postForm("/api/upload/chunk", formData);
+                return postForm("/api/upload/chunk", buildFormData(chunk, chunkName));
             }, file.name + " 分片 " + chunkIndex).then(function (response) {
                 var fileID = String(response.message || "").trim().replace(/^\/d\//, "");
                 if (!fileID) {
@@ -194,6 +219,14 @@
         return uploadNextChunk();
     }
 
+    function buildChunkName(index) {
+        var value = String(index);
+        while (value.length < 5) {
+            value = "0" + value;
+        }
+        return "chunk-" + value + ".bin";
+    }
+
     function uploadFilesSequentially(files) {
         var queue = Promise.resolve();
         Array.prototype.forEach.call(files, function (file) {
@@ -205,78 +238,84 @@
         return queue;
     }
 
+    function finishUpload() {
+        setUploadState(false);
+        resetUploadInput();
+    }
+
+    function handleUploadError(error) {
+        console.error(error);
+        prependError(error);
+    }
+
+    function uploadSelectedFiles() {
+        var input = byId("uploadFile");
+        if (input.files.length <= 0) {
+            alert("请选择一个文件");
+            return;
+        }
+        setUploadState(true, "上传中");
+        uploadFilesSequentially(input.files).then(function () {
+            finishUpload();
+        }, function (error) {
+            handleUploadError(error);
+            finishUpload();
+        });
+    }
+
     document.addEventListener("paste", function (e) {
         for (var o = e.clipboardData.items, t = 0; t < o.length; t++) {
             var a,
                 n = o[t];
             -1 !== n.type.indexOf("image") &&
                 ((a = n.getAsFile()),
-                    $("#uploadFileLabel")
-                        .text("已选择剪贴板文件")
-                        .css("background-color", "#0056b3"),
+                    byId("uploadFileLabel").textContent = "已选择剪贴板文件",
+                    byId("uploadFileLabel").style.backgroundColor = "#0056b3",
                     setUploadState(true, "上传中"),
-                    uploadFile(a)
-                        .catch(function (error) {
-                            console.error(error);
-                            prependError(error);
-                        })
-                        .finally(function () {
-                            setUploadState(false);
-                            resetUploadInput();
-                        }));
+                    uploadFile(a).then(function () {
+                        finishUpload();
+                    }, function (error) {
+                        handleUploadError(error);
+                        finishUpload();
+                    }));
         }
-    }),
-        $(document).ready(function () {
-            $(document).on("click", ".copy-code", function () {
-                var code = $(this).data("clipboard-text");
-                var input = $("<input>");
-                $("body").append(input);
-                input.val(code).select();
-                document.execCommand("copy");
-                input.remove();
-                var copyButton = $(this);
-                var originalText = copyButton.text();
-                copyButton.text("复制成功");
-                setTimeout(function () {
-                    copyButton.text(originalText);
-                }, 1000);
-            });
+    });
 
-            $("#uploadFile").change(function () {
-                var files = $(this)[0].files;
-                if (files.length > 0) {
-                    if (files.length === 1) {
-                        $("#uploadFileLabel")
-                            .text("已选择文件: " + files[0].name)
-                            .css("background-color", "#0056b3");
-                    } else {
-                        $("#uploadFileLabel")
-                            .text("已选择多个文件")
-                            .css("background-color", "#0056b3");
-                    }
-                } else {
-                    $("#uploadFileLabel")
-                        .text("选择文件")
-                        .css("background-color", "#007BFF");
-                }
-            });
-            $("#uploadButton").click(function () {
-                var input = document.getElementById("uploadFile");
-                if (input.files.length > 0) {
-                    uploadFilesSequentially(input.files)
-                        .catch(function (error) {
-                            console.error(error);
-                            prependError(error);
-                        })
-                        .finally(function () {
-                            setUploadState(false);
-                            resetUploadInput();
-                        });
-                } else {
-                    alert("请选择一个文件");
-                }
-            });
-        });
+    document.addEventListener("click", function (e) {
+        if (e.target.className && String(e.target.className).indexOf("copy-code") !== -1) {
+            var code = e.target.getAttribute("data-clipboard-text");
+            var input = document.createElement("input");
+            var copyButton = e.target;
+            var originalText = copyButton.textContent;
+            document.body.appendChild(input);
+            input.value = code;
+            input.select();
+            document.execCommand("copy");
+            document.body.removeChild(input);
+            copyButton.textContent = "复制成功";
+            setTimeout(function () {
+                copyButton.textContent = originalText;
+            }, 1000);
+        }
+    });
+
+    byId("uploadFile").addEventListener("change", function () {
+        var files = byId("uploadFile").files;
+        var uploadFileLabel = byId("uploadFileLabel");
+        if (files.length > 0) {
+            if (files.length === 1) {
+                uploadFileLabel.textContent = "已选择文件: " + files[0].name;
+            } else {
+                uploadFileLabel.textContent = "已选择多个文件";
+            }
+            uploadFileLabel.style.backgroundColor = "#0056b3";
+        } else {
+            uploadFileLabel.textContent = "选择文件";
+            uploadFileLabel.style.backgroundColor = "#007BFF";
+        }
+    });
+
+    byId("uploadButton").addEventListener("click", uploadSelectedFiles);
 </script>
 <a target="_blank" href="https://github.com/csznet/tgState"><svg version="1.1" id="Layer_1"
         xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" x="0px" y="0px" width="44px"

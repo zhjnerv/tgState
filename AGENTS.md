@@ -61,3 +61,11 @@ touching `Dockerfile`, `vercel.json`, `get.sh`, or runtime configuration.
 Do not commit bot tokens, channel identifiers, passwords, or generated binaries.
 Pass secrets through environment variables or runtime flags, and document any
 new required configuration in `README.md`.
+
+## Local Deployment Notes
+
+Before deploying this project to VPS targets, read the ignored local record:
+`.local/tgstate-deployments.md`. This project is deployed on two VPS hosts, and
+normal updates should be rolled out to both hosts together. One host runs two
+systemd instances from the same `/root/tgState` binary, so binary updates there
+must account for both instances.
